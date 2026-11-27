@@ -3,9 +3,12 @@ import { haversineKm } from './geo';
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.openstreetmap.ru/api/interpreter',
 ];
 
 const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
+const MAX_FETCH_RADIUS_KM = 20;
+const CACHE_TTL_MS = 10 * 60 * 1000;
 
 export class PlacesError extends Error {
   constructor(code, message, detail = '') {
@@ -19,9 +22,8 @@ export class PlacesError extends Error {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let lastNominatimRequest = 0;
-const overpassCache = new Map();
+const areaCache = new Map();
 const nominatimCache = new Map();
-const CACHE_TTL_MS = 5 * 60 * 1000;
 
 function hasToken(value, pattern) {
   return pattern.test(String(value || ''));
@@ -170,98 +172,126 @@ function normalizeElement(element, origin) {
 }
 
 function buildOverpassQuery(center, radiusMeters) {
-  const lat = Number(center.lat).toFixed(6);
-  const lng = Number(center.lng).toFixed(6);
+  const lat = Number(center.lat).toFixed(5);
+  const lng = Number(center.lng).toFixed(5);
   const around = `(around:${radiusMeters},${lat},${lng})`;
 
-  return `[out:json][timeout:25];
+  return `[out:json][timeout:15];
 (
-  node${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"];
-  way${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"];
-  relation${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"];
-  node${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"];
-  way${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"];
-  relation${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"];
+  nwr${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"];
+  nwr${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"];
 );
 out center tags;`;
+}
+
+async function fetchSingleEndpoint(endpoint, query, signal, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data?.elements)) {
+      throw new Error('Malformed Overpass response');
+    }
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
 }
 
 async function fetchOverpassWithFallback(query, signal) {
   let lastError = null;
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 22000);
-    const abortHandler = () => controller.abort();
-    signal?.addEventListener('abort', abortHandler);
-
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Overpass server responded with HTTP ${response.status}`);
-      }
-
-      return await response.json();
+      return await fetchSingleEndpoint(endpoint, query, signal, 8000);
     } catch (error) {
       if (signal?.aborted) throw error;
       lastError = error;
-    } finally {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener('abort', abortHandler);
     }
   }
 
   throw new PlacesError(
     'overpass-unavailable',
-    'OpenStreetMap servers are temporarily busy or unreachable. Please try again in a few seconds.',
+    'OpenStreetMap servers are temporarily busy. Please try again.',
     lastError?.message || ''
   );
 }
 
-export async function searchNearbyEstablishments({ location, distanceKm = 5, category = 'all', signal }) {
+function getAreaCacheKey(location) {
+  return `${Number(location.lat).toFixed(3)}:${Number(location.lng).toFixed(3)}`;
+}
+
+export function getCachedAreaPlaces(location) {
+  if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
+    return null;
+  }
+  const key = getAreaCacheKey(location);
+  const cached = areaCache.get(key);
+  if (!cached || Date.now() - cached.timestamp >= CACHE_TTL_MS) {
+    return null;
+  }
+  return cached.places.map((place) => ({
+    ...place,
+    distanceKm: haversineKm(location, { lat: place.lat, lng: place.lng }),
+  }));
+}
+
+export function filterPlaces(places = [], { distanceKm = 5, category = 'all' } = {}) {
+  const maxKm = Math.max(1, Math.min(20, Number(distanceKm) || 5));
+  return places
+    .filter((place) => place.distanceKm != null && place.distanceKm <= maxKm)
+    .filter((place) => matchesCategory(place.osmTags, category))
+    .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+}
+
+export async function fetchAreaEstablishments(location, signal) {
   if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
     throw new PlacesError('no-location', 'Select a location or allow GPS access first.');
   }
 
-  const clampedKm = Math.max(1, Math.min(20, Number(distanceKm) || 5));
-  const radiusMeters = Math.round(clampedKm * 1000);
-  const cacheKey = `${Number(location.lat).toFixed(4)}:${Number(location.lng).toFixed(4)}:${radiusMeters}`;
+  const cachedPlaces = getCachedAreaPlaces(location);
+  if (cachedPlaces) return cachedPlaces;
 
-  let payload = null;
-  const cached = overpassCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    payload = cached.payload;
-  } else {
-    const query = buildOverpassQuery(location, radiusMeters);
-    payload = await fetchOverpassWithFallback(query, signal);
-    overpassCache.set(cacheKey, { payload, timestamp: Date.now() });
-    if (overpassCache.size > 25) {
-      overpassCache.delete(overpassCache.keys().next().value);
-    }
-  }
+  const query = buildOverpassQuery(location, MAX_FETCH_RADIUS_KM * 1000);
+  const payload = await fetchOverpassWithFallback(query, signal);
 
   const deduped = new Map();
   for (const element of payload.elements || []) {
     const normalized = normalizeElement(element, location);
     if (!normalized) continue;
-    if (normalized.distanceKm == null || normalized.distanceKm > clampedKm) continue;
     if (!deduped.has(normalized.id)) {
       deduped.set(normalized.id, normalized);
     }
   }
 
-  const filtered = [...deduped.values()].filter((place) => matchesCategory(place.osmTags, category));
-  filtered.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+  const allPlaces = [...deduped.values()].sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+  const key = getAreaCacheKey(location);
+  areaCache.set(key, { places: allPlaces, timestamp: Date.now() });
+  if (areaCache.size > 20) {
+    areaCache.delete(areaCache.keys().next().value);
+  }
 
-  return filtered;
+  return allPlaces;
 }
 
 export async function searchLocations(query) {
@@ -276,19 +306,18 @@ export async function searchLocations(query) {
     return cached.results;
   }
 
-  const waitMs = Math.max(0, 1100 - (Date.now() - lastNominatimRequest));
+  const waitMs = Math.max(0, 1050 - (Date.now() - lastNominatimRequest));
   if (waitMs > 0) await sleep(waitMs);
   lastNominatimRequest = Date.now();
 
   const headers = { Accept: 'application/json' };
-
-  // Prioritize Philippine locations first, then fall back to worldwide search
   const phUrl = `${NOMINATIM_ENDPOINT}?format=jsonv2&addressdetails=1&limit=6&countrycodes=ph&q=${encodeURIComponent(trimmed)}`;
+
   let response;
   try {
     response = await fetch(phUrl, { headers });
   } catch (error) {
-    throw new PlacesError('network', 'Unable to reach the location search service. Check your connection.', error.message);
+    throw new PlacesError('network', 'Unable to reach the location search service.', error.message);
   }
 
   if (!response.ok) {
@@ -298,7 +327,7 @@ export async function searchLocations(query) {
   let rawResults = await response.json();
 
   if (!rawResults.length) {
-    await sleep(1100);
+    await sleep(1050);
     lastNominatimRequest = Date.now();
     const globalUrl = `${NOMINATIM_ENDPOINT}?format=jsonv2&addressdetails=1&limit=6&q=${encodeURIComponent(trimmed)}`;
     try {
@@ -307,12 +336,12 @@ export async function searchLocations(query) {
         rawResults = await globalResponse.json();
       }
     } catch {
-      // Ignore fallback network error if PH query succeeded with 0 results
+      // Ignore fallback error if PH search returned empty
     }
   }
 
   if (!rawResults.length) {
-    throw new PlacesError('not-found', `No locations found matching "${trimmed}". Try a nearby city, barangay, or landmark.`);
+    throw new PlacesError('not-found', `No locations found matching "${trimmed}".`);
   }
 
   const results = rawResults
