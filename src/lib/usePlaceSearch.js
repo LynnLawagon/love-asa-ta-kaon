@@ -1,18 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { searchNearbyEstablishments } from './places';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchAreaEstablishments, filterPlaces, getCachedAreaPlaces } from './places';
 
 export function usePlaceSearch(location, filters) {
-  const [places, setPlaces] = useState([]);
+  const [rawPlaces, setRawPlaces] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [refreshCounter, setRefreshCounter] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const locationKey = location ? `${Number(location.lat).toFixed(5)},${Number(location.lng).toFixed(5)}` : '';
+  const locationKey = location ? `${Number(location.lat).toFixed(4)},${Number(location.lng).toFixed(4)}` : '';
   const abortRef = useRef(null);
 
   useEffect(() => {
     if (!location) {
-      setPlaces([]);
+      setRawPlaces([]);
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
+
+    const cached = getCachedAreaPlaces(location);
+    if (cached && refreshTick === 0) {
+      setRawPlaces(cached);
       setError(null);
       setLoading(false);
       return undefined;
@@ -25,38 +33,37 @@ export function usePlaceSearch(location, filters) {
     setLoading(true);
     setError(null);
 
-    const timer = setTimeout(async () => {
-      try {
-        const results = await searchNearbyEstablishments({
-          location,
-          distanceKm: filters.distanceKm,
-          category: filters.category,
-          signal: controller.signal,
-        });
+    fetchAreaEstablishments(location, controller.signal)
+      .then((results) => {
         if (!controller.signal.aborted) {
-          setPlaces(results);
+          setRawPlaces(results);
         }
-      } catch (err) {
+      })
+      .catch((err) => {
         if (!controller.signal.aborted) {
-          setPlaces([]);
+          setRawPlaces([]);
           setError(err);
         }
-      } finally {
+      })
+      .finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false);
         }
-      }
-    }, 300);
+      });
 
     return () => {
-      clearTimeout(timer);
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationKey, filters.distanceKm, filters.category, refreshCounter]);
+  }, [locationKey, refreshTick]);
+
+  const places = useMemo(
+    () => filterPlaces(rawPlaces, { distanceKm: filters.distanceKm, category: filters.category }),
+    [rawPlaces, filters.distanceKm, filters.category]
+  );
 
   const reload = useCallback(() => {
-    setRefreshCounter((c) => c + 1);
+    setRefreshTick((t) => t + 1);
   }, []);
 
   return { places, loading, error, reload };
