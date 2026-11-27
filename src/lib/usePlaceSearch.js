@@ -8,6 +8,10 @@ export function usePlaceSearch(location, filters) {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const locationKey = location ? `${Number(location.lat).toFixed(4)},${Number(location.lng).toFixed(4)}` : '';
+  // Keep dense-city Overpass queries small. Fetch a 5 km area for 1/3/5 km filters,
+  // 10 km for the 10 km filter, and 20 km only when explicitly requested.
+  const requestedDistance = Number(filters.distanceKm) || 5;
+  const bucketKm = requestedDistance <= 5 ? 5 : requestedDistance <= 10 ? 10 : 20;
   const abortRef = useRef(null);
 
   useEffect(() => {
@@ -18,7 +22,7 @@ export function usePlaceSearch(location, filters) {
       return undefined;
     }
 
-    const cached = getCachedAreaPlaces(location);
+    const cached = getCachedAreaPlaces(location, bucketKm);
     if (cached && refreshTick === 0) {
       setRawPlaces(cached);
       setError(null);
@@ -33,7 +37,7 @@ export function usePlaceSearch(location, filters) {
     setLoading(true);
     setError(null);
 
-    fetchAreaEstablishments(location, controller.signal)
+    fetchAreaEstablishments(location, bucketKm, controller.signal)
       .then((results) => {
         if (!controller.signal.aborted) {
           setRawPlaces(results);
@@ -55,7 +59,7 @@ export function usePlaceSearch(location, filters) {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationKey, refreshTick]);
+  }, [locationKey, bucketKm, refreshTick]);
 
   const places = useMemo(
     () => filterPlaces(rawPlaces, { distanceKm: filters.distanceKm, category: filters.category }),

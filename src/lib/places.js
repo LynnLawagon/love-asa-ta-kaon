@@ -3,11 +3,10 @@ import { haversineKm } from './geo';
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.openstreetmap.ru/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
 const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
-const MAX_FETCH_RADIUS_KM = 20;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
 export class PlacesError extends Error {
@@ -171,81 +170,104 @@ function normalizeElement(element, origin) {
   };
 }
 
+// Query nodes and ways in the selected radius; public Overpass servers may need extra time in dense cities.
 function buildOverpassQuery(center, radiusMeters) {
   const lat = Number(center.lat).toFixed(5);
   const lng = Number(center.lng).toFixed(5);
   const around = `(around:${radiusMeters},${lat},${lng})`;
 
-  return `[out:json][timeout:15];
+  return `[out:json][timeout:25];
 (
-  nwr${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"];
-  nwr${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"];
+  node${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
+  way${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
+  node${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
+  way${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
 );
 out center tags;`;
 }
 
-async function fetchSingleEndpoint(endpoint, query, signal, timeoutMs = 8000) {
+async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = 28000) {
+  if (parentSignal?.aborted) {
+    throw new DOMException('Search cancelled', 'AbortError');
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   const onParentAbort = () => controller.abort();
-  signal?.addEventListener('abort', onParentAbort);
+  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
       body: `data=${encodeURIComponent(query)}`,
       signal: controller.signal,
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      throw new Error(`HTTP ${response.status} from ${new URL(endpoint).host}`);
     }
 
     const data = await response.json();
     if (!Array.isArray(data?.elements)) {
-      throw new Error('Malformed Overpass response');
+      throw new Error('Invalid Overpass response');
     }
     return data;
+  } catch (error) {
+    if (parentSignal?.aborted) {
+      throw new DOMException('Search cancelled', 'AbortError');
+    }
+    if (timedOut || error?.name === 'AbortError') {
+      throw new Error(`Request timed out at ${new URL(endpoint).host}`);
+    }
+    throw error;
   } finally {
-    clearTimeout(timeoutId);
-    signal?.removeEventListener('abort', onParentAbort);
+    clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
   }
 }
 
-async function fetchOverpassWithFallback(query, signal) {
-  let lastError = null;
+// Try public Overpass instances one at a time. Racing all mirrors at once can
+// overload public services and makes browser cancellation errors hard to diagnose.
+async function fetchOverpassFast(query, signal) {
+  if (signal?.aborted) {
+    throw new DOMException('Search cancelled', 'AbortError');
+  }
 
+  const failures = [];
   for (const endpoint of OVERPASS_ENDPOINTS) {
     if (signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
+      throw new DOMException('Search cancelled', 'AbortError');
     }
     try {
-      return await fetchSingleEndpoint(endpoint, query, signal, 8000);
+      return await queryEndpoint(endpoint, query, signal, 28000);
     } catch (error) {
-      if (signal?.aborted) throw error;
-      lastError = error;
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
+      failures.push(error?.message || 'Unknown service error');
     }
   }
 
   throw new PlacesError(
     'overpass-unavailable',
-    'OpenStreetMap servers are temporarily busy. Please try again.',
-    lastError?.message || ''
+    'Restaurant data services are temporarily unavailable or taking too long. Please try again in a moment.',
+    failures.join(' | ')
   );
 }
 
-function getAreaCacheKey(location) {
-  return `${Number(location.lat).toFixed(3)}:${Number(location.lng).toFixed(3)}`;
+function getAreaCacheKey(location, radiusKm) {
+  return `${Number(location.lat).toFixed(3)}:${Number(location.lng).toFixed(3)}:${radiusKm}`;
 }
 
-export function getCachedAreaPlaces(location) {
+export function getCachedAreaPlaces(location, distanceKm = 5) {
   if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
     return null;
   }
-  const key = getAreaCacheKey(location);
+  const fetchRadiusKm = Math.max(5, Math.min(20, Number(distanceKm) || 5));
+  const key = getAreaCacheKey(location, fetchRadiusKm);
   const cached = areaCache.get(key);
   if (!cached || Date.now() - cached.timestamp >= CACHE_TTL_MS) {
     return null;
@@ -264,16 +286,18 @@ export function filterPlaces(places = [], { distanceKm = 5, category = 'all' } =
     .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
 }
 
-export async function fetchAreaEstablishments(location, signal) {
+export async function fetchAreaEstablishments(location, distanceKm = 5, signal) {
   if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
     throw new PlacesError('no-location', 'Select a location or allow GPS access first.');
   }
 
-  const cachedPlaces = getCachedAreaPlaces(location);
+  // Fetch up to 10 km by default (or 20 km if selected) so dense urban queries don't time out
+  const fetchRadiusKm = Number(distanceKm) > 10 ? 20 : 10;
+  const cachedPlaces = getCachedAreaPlaces(location, fetchRadiusKm);
   if (cachedPlaces) return cachedPlaces;
 
-  const query = buildOverpassQuery(location, MAX_FETCH_RADIUS_KM * 1000);
-  const payload = await fetchOverpassWithFallback(query, signal);
+  const query = buildOverpassQuery(location, fetchRadiusKm * 1000);
+  const payload = await fetchOverpassFast(query, signal);
 
   const deduped = new Map();
   for (const element of payload.elements || []) {
@@ -285,7 +309,7 @@ export async function fetchAreaEstablishments(location, signal) {
   }
 
   const allPlaces = [...deduped.values()].sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
-  const key = getAreaCacheKey(location);
+  const key = getAreaCacheKey(location, fetchRadiusKm);
   areaCache.set(key, { places: allPlaces, timestamp: Date.now() });
   if (areaCache.size > 20) {
     areaCache.delete(areaCache.keys().next().value);
