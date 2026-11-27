@@ -3,17 +3,16 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Love, asa ta kaon? — a couples' food discovery and decision-making app.",
+  "description": "Love, asa ta kaon? — Less searching, more eating.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.4",
+    "leaflet": "^1.9.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.2"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",

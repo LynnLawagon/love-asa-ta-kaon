@@ -1,103 +1,63 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { hasGoogle } from './config';
-import { searchPlaces } from './places';
+import { searchNearbyEstablishments } from './places';
 
-function dedupe(places) {
-  const seen = new Set();
-  return places.filter((place) => {
-    if (seen.has(place.id)) return false;
-    seen.add(place.id);
-    return true;
-  });
-}
-
-/**
- * Runs a live Google Places search for the current filters and location.
- * Debounced, cancellable (via request id) and paginated with Google's pageToken.
- */
-export function usePlaceSearch(filters, location) {
+export function usePlaceSearch(location, filters) {
   const [places, setPlaces] = useState([]);
-  const [nextPageToken, setNextPageToken] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
+  const [refreshCounter, setRefreshCounter] = useState(0);
 
-  const requestRef = useRef(0);
-  const filtersRef = useRef(filters);
-  const locationRef = useRef(location);
-  filtersRef.current = filters;
-  locationRef.current = location;
-
-  const filterKey = `${filters.craving}|${filters.category}|${filters.budget}|${filters.distanceKm}`;
-  const locationKey = location ? `${Number(location.lat).toFixed(4)},${Number(location.lng).toFixed(4)}` : '';
-
-  const run = useCallback(
-    async (pageToken) => {
-      const currentLocation = locationRef.current;
-      if (!hasGoogle || !currentLocation) {
-        setPlaces([]);
-        setNextPageToken(null);
-        setError(null);
-        setLoading(false);
-        setLoadingMore(false);
-        return;
-      }
-
-      const requestId = requestRef.current + 1;
-      requestRef.current = requestId;
-      setError(null);
-      if (pageToken) setLoadingMore(true);
-      else {
-        setLoading(true);
-        setPlaces([]);
-      }
-
-      try {
-        const result = await searchPlaces({ filters: filtersRef.current, location: currentLocation, pageToken });
-        if (requestId !== requestRef.current) return;
-        setPlaces((previous) => (pageToken ? dedupe([...previous, ...result.places]) : result.places));
-        setNextPageToken(result.nextPageToken || null);
-      } catch (err) {
-        if (requestId !== requestRef.current) return;
-        if (!pageToken) setPlaces([]);
-        setNextPageToken(null);
-        setError(err);
-      } finally {
-        if (requestId === requestRef.current) {
-          setLoading(false);
-          setLoadingMore(false);
-        }
-      }
-    },
-    // Recreate when the query inputs change so the effect below re-runs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filterKey, locationKey]
-  );
+  const locationKey = location ? `${Number(location.lat).toFixed(5)},${Number(location.lng).toFixed(5)}` : '';
+  const abortRef = useRef(null);
 
   useEffect(() => {
-    if (!hasGoogle || !location) {
+    if (!location) {
       setPlaces([]);
-      setNextPageToken(null);
       setError(null);
+      setLoading(false);
       return undefined;
     }
-    const timer = setTimeout(() => run(null), 350);
-    return () => clearTimeout(timer);
-  }, [run, locationKey, hasGoogle, Boolean(location)]);
 
-  const loadMore = useCallback(() => {
-    if (nextPageToken && !loadingMore && !loading) run(nextPageToken);
-  }, [nextPageToken, loadingMore, loading, run]);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-  const reload = useCallback(() => run(null), [run]);
+    setLoading(true);
+    setError(null);
 
-  return {
-    places,
-    loading,
-    loadingMore,
-    error,
-    hasMore: Boolean(nextPageToken),
-    loadMore,
-    reload,
-  };
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchNearbyEstablishments({
+          location,
+          distanceKm: filters.distanceKm,
+          category: filters.category,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setPlaces(results);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPlaces([]);
+          setError(err);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationKey, filters.distanceKm, filters.category, refreshCounter]);
+
+  const reload = useCallback(() => {
+    setRefreshCounter((c) => c + 1);
+  }, []);
+
+  return { places, loading, error, reload };
 }

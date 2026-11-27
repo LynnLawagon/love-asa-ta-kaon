@@ -3,11 +3,11 @@ import { useCouple } from '../lib/couple';
 import { useFilters } from '../lib/prefs';
 import { usePlaceSearch } from '../lib/usePlaceSearch';
 import { useToast } from '../lib/toast';
-import { hasGoogle } from '../lib/config';
+import { hasPlaces } from '../lib/config';
 import { budgetFit, directionsUrl, formatDistance, isPlaceOpen, placeCategory, priceInfo } from '../lib/geo';
 import { budgetLabel, categoryLabel, cravingLabel } from '../lib/options';
 import { FilterPanel } from '../components/FilterPanel';
-import { GoogleApiNotice } from '../components/ConfigNotice';
+import { OpenStreetMapNotice } from '../components/ConfigNotice';
 import { LocationBar, LocationGate } from '../components/LocationPicker';
 import { Badge, Button, Card, EmptyState, Skeleton, Toggle, VoteControl } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -122,11 +122,11 @@ export default function Surprise() {
         <LocationBar />
       </header>
 
-      {!hasGoogle ? <GoogleApiNotice /> : null}
+      {!hasPlaces ? <OpenStreetMapNotice /> : null}
 
-      {hasGoogle && !location ? <LocationGate /> : null}
+      {hasPlaces && !location ? <LocationGate /> : null}
 
-      {hasGoogle && location ? (
+      {hasPlaces && location ? (
         <>
           <Card className="surprise__prefs">
             <div className="surprise__prefs-row">
@@ -160,7 +160,7 @@ export default function Surprise() {
             <div className="inline-error">
               <Icon name="alert" size={20} />
               <div>
-                <strong>Google Places could not complete the search</strong>
+                <strong>OpenStreetMap could not complete the search</strong>
                 <p>{error.message}</p>
               </div>
               <Button variant="secondary" size="sm" icon="refresh" onClick={reload}>
@@ -184,7 +184,7 @@ export default function Surprise() {
               title="No matching places to pick from"
               description={
                 places.length === 0
-                  ? 'Google returned no food places around this point with these filters. Widen the distance or pick another area.'
+                  ? 'OpenStreetMap found no food places around this point with these filters. Widen the distance or pick another area.'
                   : `We found ${places.length} nearby places, but every one was excluded by your budget, distance or never-again list. Loosen one filter and try again.`
               }
             >
@@ -217,7 +217,7 @@ export default function Surprise() {
               <Card className="surprise__card">
                 <div className="surprise__media">
                   {pick.photoUrl ? (
-                    <img src={pick.photoUrl} alt={`${pick.name} — photo from Google`} />
+                    <img src={pick.photoUrl} alt={`${pick.name} — photo`} />
                   ) : (
                     <span className="surprise__fallback">
                       <Icon name="utensils" size={34} />
@@ -241,7 +241,7 @@ export default function Surprise() {
                         {pick.ratingCount ? <span className="muted small">({pick.ratingCount})</span> : null}
                       </span>
                     ) : (
-                      <span className="muted small">No Google rating yet</span>
+                      <span className="muted small">No rating data available</span>
                     )}
                     <span className="dot" />
                     <span>{placeCategory(pick)}</span>

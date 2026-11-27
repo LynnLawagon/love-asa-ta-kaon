@@ -3,13 +3,13 @@ import { useCouple } from '../lib/couple';
 import { useFilters } from '../lib/prefs';
 import { usePlaceSearch } from '../lib/usePlaceSearch';
 import { useToast } from '../lib/toast';
-import { hasGoogle } from '../lib/config';
+import { hasPlaces } from '../lib/config';
 import { budgetFit, priceInfo } from '../lib/geo';
 import { SORTS } from '../lib/options';
 import { PlaceCard, PlaceCardSkeleton } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
 import { FilterPanel } from '../components/FilterPanel';
-import { GoogleApiNotice } from '../components/ConfigNotice';
+import { OpenStreetMapNotice } from '../components/ConfigNotice';
 import { LocationBar, LocationGate } from '../components/LocationPicker';
 import { PlaceDetails } from '../components/PlaceDetails';
 import { Button, EmptyState, Select } from '../components/ui';
@@ -172,18 +172,18 @@ export default function Discover() {
         <LocationBar />
       </header>
 
-      {!hasGoogle ? <GoogleApiNotice /> : null}
+      {!hasPlaces ? <OpenStreetMapNotice /> : null}
 
-      {hasGoogle && !location ? <LocationGate /> : null}
+      {hasPlaces && !location ? <LocationGate /> : null}
 
-      {hasGoogle && location ? (
+      {hasPlaces && location ? (
         <>
           <FilterPanel />
 
           <div className="results-head">
             <div className="results-head__count">
               {loading ? (
-                <span className="muted">Searching Google Places…</span>
+                <span className="muted">Searching OpenStreetMap…</span>
               ) : error ? (
                 <span className="muted">Search unavailable</span>
               ) : (
@@ -221,7 +221,7 @@ export default function Discover() {
             <div className="inline-error">
               <Icon name="alert" size={20} />
               <div>
-                <strong>Google Places could not complete the search</strong>
+                <strong>OpenStreetMap could not complete the search</strong>
                 <p>{error.message}</p>
                 {error.detail ? <p className="fine-print">{error.detail}</p> : null}
               </div>
@@ -243,7 +243,7 @@ export default function Discover() {
                   height={480}
                 />
                 <p className="fine-print map-caption">
-                  Markers are the exact coordinates Google returns for each establishment. Click a marker to find its card.
+                  Markers use the coordinates recorded for each OpenStreetMap establishment. Click a marker to find its card.
                 </p>
               </aside>
             ) : null}
@@ -261,8 +261,8 @@ export default function Discover() {
                   title="No places match those filters"
                   description={
                     places.length > 0
-                      ? `Google returned ${places.length} places nearby, but none fit this craving, budget and distance combination. Widen one of them and try again.`
-                      : 'Google did not return any food places around this point for these filters. Try a wider distance, a different craving, or search another area.'
+                      ? `OpenStreetMap found ${places.length} places nearby, but none fit this craving, budget and distance combination. Widen one of them and try again.`
+                      : 'OpenStreetMap did not find any food places around this point for these filters. Try a wider distance, a different craving, or search another area.'
                   }
                 >
                   {Number(filters.distanceKm) < 20 ? (

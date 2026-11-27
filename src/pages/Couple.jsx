@@ -275,7 +275,7 @@ export default function Couple() {
             <span className="eyebrow">Under the hood</span>
             <h2 className="display">Connections & setup.</h2>
             <p className="muted small">
-              This app runs on Google Places for real establishments and Supabase for accounts, couple spaces and shared data.
+              This app uses OpenStreetMap for mapped food places. Supabase is optional for shared accounts and data.
             </p>
           </div>
         </div>
@@ -290,11 +290,9 @@ export default function Couple() {
             </p>
           </div>
           <div>
-            <h3>Google Maps Platform</h3>
+            <h3>OpenStreetMap + Leaflet</h3>
             <p>
-              Enable <strong>Maps JavaScript API</strong> and <strong>Places API (New)</strong>, then set{' '}
-              <code>VITE_GOOGLE_MAPS_API_KEY</code>. Restrict the key to your deployed domain. Nearby searches, ratings,
-              photos and price levels are billed by Google — see the README for details.
+              No API key is needed. The map uses Leaflet and OpenStreetMap tiles; nearby food-place searches use the public Overpass API. OpenStreetMap does not supply verified photos, prices, ratings or live opening hours.
             </p>
           </div>
         </div>

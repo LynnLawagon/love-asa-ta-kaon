@@ -29,7 +29,7 @@ function AuthLayout({ children }) {
       <main className="auth__main">
         <div className="auth__card">{children}</div>
         <p className="auth__legal">
-          Restaurant data and photos are provided by Google Maps Platform. Your couple space is visible only to its two members.
+          Restaurant locations are sourced from OpenStreetMap community data. Your couple space is visible only to its two members.
         </p>
       </main>
     </div>

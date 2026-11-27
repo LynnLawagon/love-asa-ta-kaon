@@ -238,7 +238,7 @@ export default function Journal() {
                       ) : null}
                       {entry.placeId ? (
                         <a className="link-btn" href={mapsSearchUrl(entry.name)} target="_blank" rel="noreferrer">
-                          <Icon name="mapPin" size={13} /> Find it on Google Maps
+                          <Icon name="mapPin" size={13} /> View place on OpenStreetMap
                         </a>
                       ) : null}
                     </div>

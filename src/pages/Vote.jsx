@@ -94,7 +94,7 @@ export default function Vote() {
   const renderGroup = (group) => (
     <article className="vote-row" key={group.id}>
       <button type="button" className="vote-row__media" onClick={() => setDetail(group)} aria-label={`Open ${group.name}`}>
-        {group.photoUrl ? <img src={group.photoUrl} alt={`${group.name} — photo from Google`} loading="lazy" /> : <Icon name="utensils" size={20} />}
+        {group.photoUrl ? <img src={group.photoUrl} alt={`${group.name} — photo`} loading="lazy" /> : <Icon name="utensils" size={20} />}
       </button>
 
       <div className="vote-row__body">

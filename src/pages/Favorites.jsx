@@ -29,7 +29,7 @@ function FavoriteCard({ favorite, onOpen, onRemove, onMove, onBlock, blocked, bu
     <article className="fav-card">
       <button type="button" className="fav-card__media" onClick={() => onOpen(favorite)} aria-label={`Open ${favorite.name}`}>
         {favorite.photoUrl ? (
-          <img src={favorite.photoUrl} alt={`${favorite.name} — photo from Google`} loading="lazy" />
+          <img src={favorite.photoUrl} alt={`${favorite.name} — photo`} loading="lazy" />
         ) : (
           <span className="fav-card__fallback">
             <Icon name="utensils" size={22} />

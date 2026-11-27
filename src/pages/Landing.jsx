@@ -28,7 +28,7 @@ const FEATURES = [
   {
     icon: 'compass',
     title: 'Real places only',
-    body: 'Restaurants, fast food, cafés, milk tea, buffets, samgyupsal, street food and bakeries pulled live from Google Places.',
+    body: 'Restaurants, fast food, cafés, milk tea, buffets, samgyupsal, street food and bakeries pulled live from OpenStreetMap.',
   },
   {
     icon: 'sliders',
@@ -38,7 +38,7 @@ const FEATURES = [
   {
     icon: 'dice',
     title: 'Surprise us',
-    body: 'One tap picks a place that respects your filters — with a photo, rating, address and directions ready to go.',
+    body: 'One tap picks a mapped place that fits your selected food category and distance.',
   },
   {
     icon: 'thumbsUp',
@@ -106,7 +106,7 @@ export default function Landing() {
             </div>
             <ul className="hero__proof">
               <li>
-                <Icon name="mapPin" size={15} /> Real places from Google Maps
+                <Icon name="mapPin" size={15} /> Real places from OpenStreetMap
               </li>
               <li>
                 <Icon name="lock" size={15} /> Private to the two of you
@@ -138,9 +138,9 @@ export default function Landing() {
         <section className="strip" aria-label="What powers the app">
           <span>Real establishments</span>
           <span className="strip__dot" />
-          <span>Real Google ratings</span>
+          <span>Community-mapped places</span>
           <span className="strip__dot" />
-          <span>Real opening hours</span>
+          <span>Community-mapped locations</span>
           <span className="strip__dot" />
           <span>Real directions</span>
         </section>
@@ -185,10 +185,9 @@ export default function Landing() {
           <div className="real">
             <div className="real__copy">
               <span className="eyebrow">No invented restaurants</span>
-              <h2 className="display">If Google doesn’t have it, we don’t show it.</h2>
+              <h2 className="display">If it is not mapped, it may not appear.</h2>
               <p>
-                Every card in the app comes from Google Places: the name, the photos, the rating, the address, the opening
-                status, and the directions link. Nothing is hardcoded and no rating is made up.
+                Results show names, locations and address details when mapped by the OpenStreetMap community. Ratings, photos, prices and live opening hours are not reliably available from this source, so the app does not invent them.
               </p>
               <ul className="real__list">
                 <li>
@@ -201,7 +200,7 @@ export default function Landing() {
                   <Icon name="check" size={16} /> Clear “price not published” labels instead of fake prices
                 </li>
                 <li>
-                  <Icon name="check" size={16} /> Friendly messages when a key or permission is missing
+                  <Icon name="check" size={16} /> Clear notices when location or community data is unavailable
                 </li>
               </ul>
             </div>
@@ -239,8 +238,7 @@ export default function Landing() {
           <p>Less arguing, more eating.</p>
         </div>
         <p className="landing__foot-note">
-          Built with Google Maps Platform and Supabase. Restaurant data, ratings and opening hours belong to Google and the
-          establishments themselves.
+          Built with OpenStreetMap and Leaflet. Place details depend on community mapping and may be incomplete.
         </p>
       </footer>
     </div>
