@@ -1,4 +1,4 @@
-import { haversineKm } from './geo';
+import { bboxContains, bboxKey, haversineKm, isValidCoord } from './geo';
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
@@ -8,6 +8,11 @@ const OVERPASS_ENDPOINTS = [
 
 const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 24;
+const REQUEST_TIMEOUT_MS = 28000;
+// Margin added to radius fetches so small GPS/search offsets inside one cache cell never clip the edge.
+const RADIUS_MARGIN_M = 150;
+const DUPLICATE_DISTANCE_KM = 0.03;
 
 export class PlacesError extends Error {
   constructor(code, message, detail = '') {
@@ -134,59 +139,153 @@ function buildAddress(tags = {}) {
   return parts.length ? parts.join(', ') : null;
 }
 
-function extractContact(tags = {}) {
-  const phone = tags.phone || tags['contact:phone'] || tags['contact:mobile'] || null;
-  const website = tags.website || tags['contact:website'] || tags['contact:facebook'] || null;
-  return { phone, website };
+/** Only http(s) URLs are ever linked; anything else in an OSM tag is ignored. */
+function safeWebUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(candidate);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
-function normalizeElement(element, origin) {
+function extractContact(tags = {}) {
+  const phone = tags.phone || tags['contact:phone'] || tags['contact:mobile'] || null;
+  const website = safeWebUrl(tags.website || tags['contact:website'] || tags.url);
+  const facebook = safeWebUrl(tags['contact:facebook']);
+  return { phone: phone ? String(phone).trim() : null, website, facebook };
+}
+
+// OSM has no standard price tag for restaurants; these are the ones mappers actually use.
+const PRICE_TAGS = ['price_range', 'price:range', 'price', 'charge'];
+
+function extractPrice(tags = {}) {
+  for (const key of PRICE_TAGS) {
+    if (tags[key]) return String(tags[key]).trim();
+  }
+  return null;
+}
+
+function extractDescription(tags = {}) {
+  const text = tags['description:en'] || tags.description || null;
+  return text ? String(text).trim() : null;
+}
+
+function normalizeElement(element) {
   const tags = element.tags || {};
   const lat = element.lat ?? element.center?.lat;
   const lng = element.lon ?? element.center?.lon;
 
-  if (!tags.name || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!tags.name || !isValidCoord(lat, lng)) return null;
 
-  const id = `osm-${element.type}-${element.id}`;
-  const distanceKm = haversineKm(origin, { lat, lng });
-  const { phone, website } = extractContact(tags);
+  const { phone, website, facebook } = extractContact(tags);
 
   return {
-    id,
+    id: `osm-${element.type}-${element.id}`,
     osmType: element.type,
     osmId: element.id,
-    name: tags.name.trim(),
+    name: String(tags.name).trim(),
     category: classifyEstablishment(tags),
     cuisines: getCuisineTokens(tags),
     address: buildAddress(tags),
-    openingHours: tags.opening_hours || null,
+    openingHours: tags.opening_hours ? String(tags.opening_hours).trim() : null,
     phone,
     website,
+    facebook,
+    price: extractPrice(tags),
+    description: extractDescription(tags),
     lat,
     lng,
-    distanceKm,
     osmUrl: `https://www.openstreetmap.org/${element.type}/${element.id}`,
     osmTags: tags,
   };
 }
 
-// Query nodes and ways in the selected radius; public Overpass servers may need extra time in dense cities.
-function buildOverpassQuery(center, radiusMeters) {
-  const lat = Number(center.lat).toFixed(5);
-  const lng = Number(center.lng).toFixed(5);
-  const around = `(around:${radiusMeters},${lat},${lng})`;
+/** Remove repeated OSM ids and the same venue mapped twice (e.g. a node inside its own building way). */
+function dedupePlaces(elements) {
+  const byId = new Map();
+  for (const place of elements) {
+    if (place && !byId.has(place.id)) byId.set(place.id, place);
+  }
+
+  const kept = [];
+  const byName = new Map();
+  for (const place of byId.values()) {
+    const key = `${place.name.toLowerCase().replace(/\s+/g, ' ')}|${place.category || ''}`;
+    const group = byName.get(key) || [];
+    const twinIndex = group.findIndex((other) => haversineKm(other, place) < DUPLICATE_DISTANCE_KM);
+    if (twinIndex === -1) {
+      group.push(place);
+      byName.set(key, group);
+      kept.push(place);
+    } else {
+      const twin = group[twinIndex];
+      if (Object.keys(place.osmTags).length > Object.keys(twin.osmTags).length) {
+        group[twinIndex] = place;
+        kept[kept.indexOf(twin)] = place;
+      }
+    }
+  }
+  return kept;
+}
+
+/* ---------- Search areas ----------
+ * An "area" is either
+ *   { type: 'radius', center: {lat, lng}, radiusKm }
+ *   { type: 'bbox', bbox: {south, west, north, east} }
+ */
+
+function radiusBucketKm(radiusKm) {
+  const km = Number(radiusKm) || 5;
+  return km <= 5 ? 5 : km <= 10 ? 10 : 20;
+}
+
+const roundCell = (n) => Number(n).toFixed(3);
+
+function expandBbox(bbox) {
+  return {
+    south: Math.floor(bbox.south * 1000) / 1000,
+    west: Math.floor(bbox.west * 1000) / 1000,
+    north: Math.ceil(bbox.north * 1000) / 1000,
+    east: Math.ceil(bbox.east * 1000) / 1000,
+  };
+}
+
+function radiusKey(center, bucketKm) {
+  return `r:${roundCell(center.lat)}:${roundCell(center.lng)}:${bucketKm}`;
+}
+
+/** Cache key of the Overpass request that satisfies an area (several radii share one request). */
+export function getFetchKey(area) {
+  if (!area) return '';
+  if (area.type === 'radius') return radiusKey(area.center, radiusBucketKm(area.radiusKm));
+  return `b:${bboxKey(expandBbox(area.bbox))}`;
+}
+
+function buildOverpassQuery(area) {
+  let scope;
+  if (area.type === 'radius') {
+    const meters = radiusBucketKm(area.radiusKm) * 1000 + RADIUS_MARGIN_M;
+    scope = `(around:${meters},${Number(area.center.lat).toFixed(5)},${Number(area.center.lng).toFixed(5)})`;
+  } else {
+    const b = expandBbox(area.bbox);
+    scope = `(${b.south.toFixed(5)},${b.west.toFixed(5)},${b.north.toFixed(5)},${b.east.toFixed(5)})`;
+  }
 
   return `[out:json][timeout:25];
 (
-  node${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
-  way${around}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
-  node${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
-  way${around}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
+  node${scope}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
+  way${scope}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
+  node${scope}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
+  way${scope}[shop~"^(bakery|confectionery|pastry|coffee|tea)$"][name];
 );
 out center tags;`;
 }
 
-async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = 28000) {
+async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = REQUEST_TIMEOUT_MS) {
   if (parentSignal?.aborted) {
     throw new DOMException('Search cancelled', 'AbortError');
   }
@@ -214,7 +313,11 @@ async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = 28000) {
 
     const data = await response.json();
     if (!Array.isArray(data?.elements)) {
-      throw new Error('Invalid Overpass response');
+      throw new Error(`Invalid Overpass response from ${new URL(endpoint).host}`);
+    }
+    // Overpass reports a server-side timeout/out-of-memory as a "remark" with partial or no data.
+    if (data.remark && /timed out|out of memory|runtime error/i.test(data.remark)) {
+      throw new Error(`Overpass query did not complete at ${new URL(endpoint).host}`);
     }
     return data;
   } catch (error) {
@@ -233,18 +336,14 @@ async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = 28000) {
 
 // Try public Overpass instances one at a time. Racing all mirrors at once can
 // overload public services and makes browser cancellation errors hard to diagnose.
-async function fetchOverpassFast(query, signal) {
-  if (signal?.aborted) {
-    throw new DOMException('Search cancelled', 'AbortError');
-  }
-
+async function fetchOverpassSequential(query, signal) {
   const failures = [];
   for (const endpoint of OVERPASS_ENDPOINTS) {
     if (signal?.aborted) {
       throw new DOMException('Search cancelled', 'AbortError');
     }
     try {
-      return await queryEndpoint(endpoint, query, signal, 28000);
+      return await queryEndpoint(endpoint, query, signal);
     } catch (error) {
       if (signal?.aborted || error?.name === 'AbortError') throw error;
       failures.push(error?.message || 'Unknown service error');
@@ -258,64 +357,68 @@ async function fetchOverpassFast(query, signal) {
   );
 }
 
-function getAreaCacheKey(location, radiusKm) {
-  return `${Number(location.lat).toFixed(3)}:${Number(location.lng).toFixed(3)}:${radiusKm}`;
-}
+/** Cached raw establishments for an area, or null. Larger radius buckets at the same cell also qualify. */
+export function getCachedPlaces(area) {
+  if (!area) return null;
+  const keys =
+    area.type === 'radius'
+      ? [5, 10, 20].filter((km) => km >= radiusBucketKm(area.radiusKm)).map((km) => radiusKey(area.center, km))
+      : [getFetchKey(area)];
 
-export function getCachedAreaPlaces(location, distanceKm = 5) {
-  if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
-    return null;
+  for (const key of keys) {
+    const cached = areaCache.get(key);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.places;
   }
-  const fetchRadiusKm = Math.max(5, Math.min(20, Number(distanceKm) || 5));
-  const key = getAreaCacheKey(location, fetchRadiusKm);
-  const cached = areaCache.get(key);
-  if (!cached || Date.now() - cached.timestamp >= CACHE_TTL_MS) {
-    return null;
+  return null;
+}
+
+function storeInCache(key, places) {
+  areaCache.set(key, { places, timestamp: Date.now() });
+  while (areaCache.size > CACHE_MAX_ENTRIES) {
+    areaCache.delete(areaCache.keys().next().value);
   }
-  return cached.places.map((place) => ({
-    ...place,
-    distanceKm: haversineKm(location, { lat: place.lat, lng: place.lng }),
-  }));
 }
 
-export function filterPlaces(places = [], { distanceKm = 5, category = 'all' } = {}) {
-  const maxKm = Math.max(1, Math.min(20, Number(distanceKm) || 5));
-  return places
-    .filter((place) => place.distanceKm != null && place.distanceKm <= maxKm)
-    .filter((place) => matchesCategory(place.osmTags, category))
-    .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
-}
-
-export async function fetchAreaEstablishments(location, distanceKm = 5, signal) {
-  if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) {
+/** Fetch raw (unfiltered, de-duplicated) establishments for an area from Overpass. */
+export async function fetchEstablishments(area, signal) {
+  if (!area) throw new PlacesError('no-area', 'Choose a location or draw a search area first.');
+  if (area.type === 'radius' && !isValidCoord(Number(area.center?.lat), Number(area.center?.lng))) {
     throw new PlacesError('no-location', 'Select a location or allow GPS access first.');
   }
 
-  // Fetch up to 10 km by default (or 20 km if selected) so dense urban queries don't time out
-  const fetchRadiusKm = Number(distanceKm) > 10 ? 20 : 10;
-  const cachedPlaces = getCachedAreaPlaces(location, fetchRadiusKm);
-  if (cachedPlaces) return cachedPlaces;
+  const cached = getCachedPlaces(area);
+  if (cached) return cached;
 
-  const query = buildOverpassQuery(location, fetchRadiusKm * 1000);
-  const payload = await fetchOverpassFast(query, signal);
+  const payload = await fetchOverpassSequential(buildOverpassQuery(area), signal);
+  const places = dedupePlaces((payload.elements || []).map(normalizeElement));
+  storeInCache(getFetchKey(area), places);
+  return places;
+}
 
-  const deduped = new Map();
-  for (const element of payload.elements || []) {
-    const normalized = normalizeElement(element, location);
-    if (!normalized) continue;
-    if (!deduped.has(normalized.id)) {
-      deduped.set(normalized.id, normalized);
-    }
-  }
+/**
+ * Apply the active boundary, category and origin. Distances always come from the
+ * selected location; markers and cards both use this exact list.
+ */
+export function filterPlaces(rawPlaces = [], area, category = 'all', origin = null) {
+  if (!area) return [];
 
-  const allPlaces = [...deduped.values()].sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
-  const key = getAreaCacheKey(location, fetchRadiusKm);
-  areaCache.set(key, { places: allPlaces, timestamp: Date.now() });
-  if (areaCache.size > 20) {
-    areaCache.delete(areaCache.keys().next().value);
-  }
+  const inBoundary =
+    area.type === 'radius'
+      ? (p) => p.distanceKm != null && p.distanceKm <= area.radiusKm
+      : (p) => bboxContains(area.bbox, p);
 
-  return allPlaces;
+  const withDistance = rawPlaces.map((place) => ({
+    ...place,
+    distanceKm: origin ? haversineKm(origin, place) : null,
+  }));
+
+  return withDistance
+    .filter(inBoundary)
+    .filter((place) => matchesCategory(place.osmTags, category))
+    .sort((a, b) => {
+      if (a.distanceKm != null && b.distanceKm != null) return a.distanceKm - b.distanceKm;
+      return a.name.localeCompare(b.name);
+    });
 }
 
 export async function searchLocations(query) {

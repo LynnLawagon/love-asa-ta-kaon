@@ -27,3 +27,20 @@ export const DEFAULT_FILTERS = {
   category: 'all',
   distanceKm: 5,
 };
+
+export const SEARCH_MODES = [
+  { id: 'radius', label: 'Radius' },
+  { id: 'area', label: 'Area' },
+];
+
+export const TRAVEL_PROFILES = {
+  driving: { id: 'driving', label: 'Drive', longLabel: 'Driving' },
+  walking: { id: 'walking', label: 'Walk', longLabel: 'Walking' },
+};
+
+// Rectangular search areas are capped so a single Overpass request stays reasonable.
+export const MAX_AREA_SPAN_KM = 20;
+export const MIN_AREA_SPAN_KM = 0.1;
+
+// Map view used before a location is chosen (Davao City, matching the original app).
+export const DEFAULT_MAP_CENTER = { lat: 7.0731, lng: 125.6128 };

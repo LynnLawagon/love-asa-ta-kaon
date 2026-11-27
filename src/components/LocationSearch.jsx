@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { searchLocations } from '../lib/places';
 import { Icon } from './Icon';
 
@@ -7,6 +7,22 @@ export function LocationSearch({ location, onSelectLocation, onUseCurrentLocatio
   const [suggestions, setSuggestions] = useState([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState(null);
+  const wrapRef = useRef(null);
+
+  // Close the suggestion list on outside click or Escape.
+  useEffect(() => {
+    const close = (event) => {
+      if (event.type === 'keydown' && event.key !== 'Escape') return;
+      if (event.type === 'mousedown' && wrapRef.current?.contains(event.target)) return;
+      setSuggestions([]);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
 
   const handleSearch = async (event) => {
     event.preventDefault();
@@ -17,10 +33,18 @@ export function LocationSearch({ location, onSelectLocation, onUseCurrentLocatio
     setError(null);
     try {
       const results = await searchLocations(trimmed);
-      setSuggestions(results);
       if (results.length === 1) {
-        onSelectLocation(results[0]);
+        const only = results[0];
+        onSelectLocation({
+          lat: only.lat,
+          lng: only.lng,
+          label: only.fullLabel,
+          shortLabel: only.label,
+          source: 'search',
+        });
         setSuggestions([]);
+      } else {
+        setSuggestions(results);
       }
     } catch (err) {
       setError(err.message);
@@ -44,7 +68,7 @@ export function LocationSearch({ location, onSelectLocation, onUseCurrentLocatio
   };
 
   return (
-    <div className="search-box">
+    <div className="search-box" ref={wrapRef}>
       <form className="search-form" onSubmit={handleSearch} role="search">
         <div className="search-input-wrap">
           <Icon name="search" size={17} className="search-input-icon" />
@@ -53,8 +77,9 @@ export function LocationSearch({ location, onSelectLocation, onUseCurrentLocatio
             className="search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search city, municipality, barangay, street, or landmark…"
+            placeholder="Search a city, barangay, street, or landmark…"
             aria-label="Search location"
+            autoComplete="off"
           />
           {query ? (
             <button
@@ -78,46 +103,43 @@ export function LocationSearch({ location, onSelectLocation, onUseCurrentLocatio
 
         <button
           type="button"
-          className="btn btn--secondary"
+          className="btn btn--ghost-light"
           onClick={onUseCurrentLocation}
           disabled={locating}
           title="Use my current GPS location"
         >
           <Icon name="crosshair" size={16} />
-          <span>{locating ? 'Locating…' : 'My Location'}</span>
+          <span className="btn__label">{locating ? 'Locating…' : 'My Location'}</span>
         </button>
       </form>
 
-      {location ? (
-        <div className="active-location">
-          <Icon name="mapPin" size={14} />
-          <span>
-            Searching near <strong>{location.label}</strong>
-          </span>
-        </div>
-      ) : null}
-
       {error ? (
-        <p className="search-feedback search-feedback--error" role="alert">
+        <p className="search-feedback" role="alert">
           <Icon name="alert" size={15} />
           <span>{error}</span>
         </p>
       ) : null}
 
       {suggestions.length > 1 ? (
-        <ul className="suggestions-list" role="listbox" aria-label="Matching locations">
+        <ul className="suggestions-list" aria-label="Matching locations">
           {suggestions.map((item) => (
             <li key={item.id}>
               <button type="button" className="suggestion-item" onClick={() => handlePickSuggestion(item)}>
                 <Icon name="mapPin" size={15} />
-                <div className="suggestion-item__text">
+                <span className="suggestion-item__text">
                   <strong>{item.label}</strong>
                   <span>{item.fullLabel}</span>
-                </div>
+                </span>
               </button>
             </li>
           ))}
         </ul>
+      ) : null}
+
+      {location && !error && suggestions.length <= 1 ? (
+        <span className="sr-only" role="status">
+          Searching near {location.label}
+        </span>
       ) : null}
     </div>
   );

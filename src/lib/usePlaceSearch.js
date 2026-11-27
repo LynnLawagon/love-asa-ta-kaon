@@ -1,74 +1,85 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchAreaEstablishments, filterPlaces, getCachedAreaPlaces } from './places';
+import { fetchEstablishments, filterPlaces, getCachedPlaces, getFetchKey } from './places';
 
-export function usePlaceSearch(location, filters) {
+const SEARCH_DEBOUNCE_MS = 350;
+
+/**
+ * @param {object|null} area   { type:'radius', center, radiusKm } | { type:'bbox', bbox } | null
+ * @param {object|null} origin selected location (distances and routes start here)
+ * @param {string} category
+ */
+export function usePlaceSearch(area, origin, category) {
   const [rawPlaces, setRawPlaces] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const locationKey = location ? `${Number(location.lat).toFixed(4)},${Number(location.lng).toFixed(4)}` : '';
-  // Keep dense-city Overpass queries small. Fetch a 5 km area for 1/3/5 km filters,
-  // 10 km for the 10 km filter, and 20 km only when explicitly requested.
-  const requestedDistance = Number(filters.distanceKm) || 5;
-  const bucketKm = requestedDistance <= 5 ? 5 : requestedDistance <= 10 ? 10 : 20;
-  const abortRef = useRef(null);
+  // Several radii share one Overpass request, so only the fetch key (not the radius) triggers a request.
+  const fetchKey = getFetchKey(area);
+  const areaRef = useRef(area);
+  const forceRefreshRef = useRef(false);
+  areaRef.current = area;
 
   useEffect(() => {
-    if (!location) {
+    const currentArea = areaRef.current;
+    if (!currentArea) {
       setRawPlaces([]);
       setError(null);
       setLoading(false);
       return undefined;
     }
 
-    const cached = getCachedAreaPlaces(location, bucketKm);
-    if (cached && refreshTick === 0) {
-      setRawPlaces(cached);
-      setError(null);
-      setLoading(false);
-      return undefined;
+    const forceRefresh = forceRefreshRef.current;
+    forceRefreshRef.current = false;
+
+    if (!forceRefresh) {
+      const cached = getCachedPlaces(currentArea);
+      if (cached) {
+        setRawPlaces(cached);
+        setError(null);
+        setLoading(false);
+        return undefined;
+      }
     }
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
+    // Drop stale results immediately so markers and cards never belong to a different boundary.
+    setRawPlaces([]);
     setError(null);
+    setLoading(true);
 
-    fetchAreaEstablishments(location, bucketKm, controller.signal)
-      .then((results) => {
-        if (!controller.signal.aborted) {
-          setRawPlaces(results);
-        }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setRawPlaces([]);
-          setError(err);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchEstablishments(currentArea, controller.signal)
+        .then((results) => {
+          if (!controller.signal.aborted) setRawPlaces(results);
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setRawPlaces([]);
+            setError(err);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
+      clearTimeout(timer);
       controller.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationKey, bucketKm, refreshTick]);
+  }, [fetchKey, refreshTick]);
 
   const places = useMemo(
-    () => filterPlaces(rawPlaces, { distanceKm: filters.distanceKm, category: filters.category }),
-    [rawPlaces, filters.distanceKm, filters.category]
+    () => filterPlaces(rawPlaces, area, category, origin),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rawPlaces, fetchKey, area?.radiusKm, area?.bbox, category, origin?.lat, origin?.lng, area?.type]
   );
 
   const reload = useCallback(() => {
+    forceRefreshRef.current = true;
     setRefreshTick((t) => t + 1);
   }, []);
 
-  return { places, loading, error, reload };
+  return { places, totalFound: rawPlaces.length, loading, error, reload };
 }

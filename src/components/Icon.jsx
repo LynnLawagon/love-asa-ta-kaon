@@ -64,6 +64,51 @@ const PATHS = {
       <path d="M17 14v7" />
     </>
   ),
+  car: (
+    <>
+      <path d="M5 16.5V12l1.8-4.6A2 2 0 0 1 8.7 6h6.6a2 2 0 0 1 1.9 1.4L19 12v4.5" />
+      <path d="M3.5 12h17v4.5h-17z" />
+      <circle cx="7.5" cy="16.5" r="1.7" />
+      <circle cx="16.5" cy="16.5" r="1.7" />
+    </>
+  ),
+  walk: (
+    <>
+      <circle cx="13" cy="4.6" r="1.8" />
+      <path d="m10.5 21 1.6-6.2-2.3-2.3 1-4.6 2.9 1.5 2.4.8" />
+      <path d="m8 12.5-1.2-2.2L9.9 8.4" />
+      <path d="m12.1 14.8 2.6 2.4.8 3.8" />
+    </>
+  ),
+  rectangle: <rect x="4" y="6" width="16" height="12" rx="1.5" strokeDasharray="3 2.4" />,
+  circle: <circle cx="12" cy="12" r="8" strokeDasharray="3 2.4" />,
+  trash: (
+    <>
+      <path d="M4 7h16M10 11v6M14 11v6" />
+      <path d="M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0Z" />
+      <circle cx="8" cy="8" r="1.3" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="8.6" />
+      <path d="M12 11v5.2" />
+      <circle cx="12" cy="7.9" r=".95" fill="currentColor" stroke="none" />
+    </>
+  ),
+  route: (
+    <>
+      <circle cx="6" cy="18" r="2.2" />
+      <circle cx="18" cy="6" r="2.2" />
+      <path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8" />
+    </>
+  ),
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   x: <path d="m6 6 12 12M18 6 6 18" />,
 };
 

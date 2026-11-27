@@ -1,92 +1,58 @@
-import { formatDistance, osmDirectionsUrl } from '../lib/geo';
+import { formatDistance } from '../lib/geo';
+import { TRAVEL_PROFILES } from '../lib/options';
 import { Icon } from './Icon';
+import { PlaceBadges, PlaceInfoRows } from './PlaceInfo';
 
-export function PlaceCard({ place, selected = false, origin, onSelect }) {
+export function PlaceCard({ place, selected = false, routeProfile = null, canRoute, onSelect, onRoute }) {
   const distanceLabel = formatDistance(place.distanceKm);
-  const directionsHref = osmDirectionsUrl(place, origin);
 
   return (
     <article
       id={`place-card-${place.id}`}
       className={`place-card${selected ? ' is-selected' : ''}`}
       onClick={() => onSelect(place.id)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect(place.id);
-        }
-      }}
+      aria-current={selected ? 'true' : undefined}
     >
       <div className="place-card__top">
         <div className="place-card__title-group">
-          <h3 className="place-card__name">{place.name}</h3>
-          <div className="place-card__badges">
-            {place.category ? <span className="badge badge--category">{place.category}</span> : null}
-            {place.cuisines.slice(0, 2).map((cuisine) => (
-              <span key={cuisine} className="badge badge--cuisine">
-                {cuisine.replace(/_/g, ' ')}
-              </span>
-            ))}
-          </div>
+          <h3 className="place-card__name">
+            <button type="button" className="place-card__name-btn" onClick={() => onSelect(place.id)}>
+              {place.name}
+            </button>
+          </h3>
+          <PlaceBadges place={place} />
         </div>
 
         {distanceLabel ? (
-          <span className="place-card__distance" title="Straight-line distance from selected location">
+          <span className="distance-pill" title="Straight-line distance from the selected location">
             <Icon name="navigation" size={12} />
             {distanceLabel}
           </span>
         ) : null}
       </div>
 
-      <div className="place-card__details">
-        <p className="place-card__row">
-          <Icon name="mapPin" size={14} />
-          <span>{place.address || 'Address not listed in OpenStreetMap'}</span>
-        </p>
-
-        {place.openingHours ? (
-          <p className="place-card__row">
-            <Icon name="clock" size={14} />
-            <span>{place.openingHours}</span>
-          </p>
-        ) : null}
-
-        {place.phone ? (
-          <p className="place-card__row">
-            <Icon name="phone" size={14} />
-            <span>{place.phone}</span>
-          </p>
-        ) : null}
-
-        {place.website ? (
-          <p className="place-card__row">
-            <Icon name="globe" size={14} />
-            <a
-              href={place.website.startsWith('http') ? place.website : `https://${place.website}`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
-            >
-              Website
-            </a>
-          </p>
-        ) : null}
-      </div>
+      <PlaceInfoRows place={place} />
 
       <div className="place-card__actions">
-        <a
-          href={directionsHref}
-          target="_blank"
-          rel="noreferrer"
-          className="btn btn--primary btn--sm"
-          onClick={(e) => e.stopPropagation()}
-          aria-label={`Get directions to ${place.name}`}
-        >
-          <Icon name="externalLink" size={14} />
-          <span>Directions</span>
-        </a>
+        {Object.values(TRAVEL_PROFILES).map((profile) => (
+          <button
+            key={profile.id}
+            type="button"
+            className={`btn btn--sm ${profile.id === 'driving' ? 'btn--primary' : 'btn--outline'}${
+              routeProfile === profile.id ? ' is-routed' : ''
+            }`}
+            disabled={!canRoute}
+            title={canRoute ? undefined : 'Set your location to get directions'}
+            aria-label={`${profile.longLabel} directions to ${place.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRoute(place, profile.id);
+            }}
+          >
+            <Icon name={profile.id === 'driving' ? 'car' : 'walk'} size={15} />
+            <span>{profile.id === 'driving' ? 'Directions' : 'Walk'}</span>
+          </button>
+        ))}
       </div>
     </article>
   );
@@ -98,6 +64,7 @@ export function PlaceCardSkeleton() {
       <div className="skeleton skeleton--title" />
       <div className="skeleton skeleton--badge" />
       <div className="skeleton skeleton--line" />
+      <div className="skeleton skeleton--line skeleton--short" />
       <div className="skeleton skeleton--btn" />
     </div>
   );
