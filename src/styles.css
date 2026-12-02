@@ -1329,3 +1329,59 @@ ul {
     scroll-behavior: auto !important;
   }
 }
+
+/* =========================================================
+   Open / closed status (from OSM opening_hours)
+   ========================================================= */
+.open-status {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.open-status.is-open {
+  background: #dcefe4;
+  color: var(--forest);
+}
+.open-status.is-closed {
+  background: var(--cherry-tint);
+  color: var(--cherry-700);
+}
+.info-row .open-status + .hours-list,
+.info-row .open-status + .clamp-1 {
+  display: block;
+}
+
+/* =========================================================
+   Marker clusters
+   ========================================================= */
+.marker-cluster-wrap {
+  background: transparent;
+}
+.marker-cluster {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--forest);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: var(--shadow-md);
+}
+.marker-cluster--md {
+  background: var(--forest-700);
+  width: 46px;
+  height: 46px;
+}
+.marker-cluster--lg {
+  background: var(--cherry);
+  width: 52px;
+  height: 52px;
+  font-size: 14px;
+}

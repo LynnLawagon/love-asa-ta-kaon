@@ -85,13 +85,16 @@ async function newPage(browser, opts = {}) {
 
 const counts = (page) => page.evaluate(() => ({
   cards: document.querySelectorAll('.place-card:not(.place-card--skeleton)').length,
-  markers: document.querySelectorAll('.leaflet-marker-icon.osm-pin-wrap').length,
+  // Individual pins plus the places folded into cluster bubbles (nearby places are clustered on the map).
+  markers:
+    document.querySelectorAll('.leaflet-marker-icon.osm-pin-wrap').length +
+    [...document.querySelectorAll('.marker-cluster span')].reduce((sum, n) => sum + (Number(n.textContent) || 0), 0),
 }));
 const waitResults = (page) => page.waitForSelector('.place-card:not(.place-card--skeleton)', { timeout: 8000 });
 const names = (page) => page.$$eval('.place-card__name-btn', (n) => n.map((x) => x.textContent));
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 
   /* ===== 1. Core desktop flow ===== */
   {
@@ -106,6 +109,11 @@ const names = (page) => page.$$eval('.place-card__name-btn', (n) => n.map((x) =>
     check('5 km default radius excludes places at 6.5 km and 11.5 km', !n.includes('Far Seafood Hub') && !n.includes('Very Far Diner'), n.length + ' results');
     check('Duplicate id + node/way twin collapsed (Twin Grill once, Mesa Café once)', n.filter((x) => x === 'Twin Grill').length === 1 && n.filter((x) => x === 'Mesa Café').length === 1);
     check('Invalid-coordinate and nameless entries dropped', !n.includes('Bad Coordinates'));
+
+    // Open/closed status is computed from OSM opening_hours (lazy-loaded parser)
+    await page.waitForSelector('.open-status', { timeout: 8000 });
+    const statuses = await page.$$eval('.open-status', (els) => els.map((e) => e.textContent.trim()));
+    check('Open/closed status shown for places that have opening hours', statuses.length >= 1 && statuses.every((t) => /^(Open now|Closed now|Open 24\/7)/.test(t)), statuses.join(' | '));
     check('Sorted nearest first', await page.$$eval('.distance-pill', (p) => { const v = p.map((x) => { const t = x.textContent.trim(); return t.endsWith(' km') ? parseFloat(t) * 1000 : parseFloat(t); }); return v.every((x, i) => i === 0 || x >= v[i - 1]); }));
     check('Overpass queried once, with around: 5 km + margin', log.overpass.length === 1 && /around:5150,7\.07310,125\.61280/.test(log.overpass[0].query), log.overpass[0]?.query.split('\n')[2]);
 
@@ -114,6 +122,7 @@ const names = (page) => page.$$eval('.place-card__name-btn', (n) => n.map((x) =>
     const xssName = page.locator('.place-card__name-btn', { hasText: '<img' });
     await xssName.click();
     await page.waitForSelector('.leaflet-popup');
+    check('Details panel offers Google Maps and Waze links', (await page.locator('.details__links a[href^="https://www.google.com/maps/dir/"]').count()) === 1 && (await page.locator('.details__links a[href^="https://waze.com/ul"]').count()) === 1);
     check('Hostile OSM name/address rendered as text, not executed (card + popup)', (await page.evaluate(() => window.__xss)) === undefined && (await page.locator('.leaflet-popup-content .popup-title').innerText()).includes('<img'));
 
     // radius circle geometry
@@ -128,7 +137,8 @@ const names = (page) => page.$$eval('.place-card__name-btn', (n) => n.map((x) =>
 
     // radius 1 km
     await page.click('.chip--sm:has-text("1 km")');
-    await page.waitForTimeout(500);
+    // Zooming to the new circle re-clusters markers with a short animation; let it settle.
+    await page.waitForTimeout(1200);
     c = await counts(page);
     const n1 = await names(page);
     check('1 km radius -> fewer results, still markers == cards', c.cards < n.length && c.cards === c.markers && n1.every((x) => !['Burger Barn', 'Pizza Corner'].includes(x)), n1.join(', '));

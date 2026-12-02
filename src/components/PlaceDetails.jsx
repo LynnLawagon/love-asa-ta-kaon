@@ -1,4 +1,4 @@
-import { formatDistance, osmDirectionsUrl } from '../lib/geo';
+import { formatDistance, googleMapsUrl, osmDirectionsUrl, wazeUrl } from '../lib/geo';
 import { TRAVEL_PROFILES } from '../lib/options';
 import { Icon } from './Icon';
 import { PlaceBadges, PlaceInfoRows } from './PlaceInfo';
@@ -56,6 +56,14 @@ export function PlaceDetails({ place, origin, route, canRoute, onRoute, onClearR
       {!canRoute ? <p className="details__note">Set your starting location (My Location or search) to get directions.</p> : null}
 
       <div className="details__links">
+        <a href={googleMapsUrl(place, origin, route.placeId === place.id ? route.profile : 'driving')} target="_blank" rel="noopener noreferrer">
+          <Icon name="externalLink" size={14} />
+          Open in Google Maps
+        </a>
+        <a href={wazeUrl(place)} target="_blank" rel="noopener noreferrer">
+          <Icon name="externalLink" size={14} />
+          Open in Waze
+        </a>
         <a href={osmDirectionsUrl(place, origin, 'driving')} target="_blank" rel="noopener noreferrer">
           <Icon name="externalLink" size={14} />
           Directions on openstreetmap.org

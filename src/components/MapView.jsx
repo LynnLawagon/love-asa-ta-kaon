@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import L from 'leaflet';
+import { MarkerClusterGroup } from 'leaflet.markercluster';
 import { Icon } from './Icon';
 import { DEFAULT_MAP_CENTER, TRAVEL_PROFILES } from '../lib/options';
 import { bboxFromCorners, bboxProblem, formatDistance, isValidCoord } from '../lib/geo';
@@ -50,6 +51,18 @@ const MOVE_ICON = L.divIcon({
   iconSize: [30, 30],
   iconAnchor: [15, 15],
 });
+
+/** Cluster bubble: size and colour step up with the number of places it hides. */
+function clusterIcon(cluster) {
+  const count = cluster.getChildCount();
+  const size = count < 10 ? 'sm' : count < 50 ? 'md' : 'lg';
+  const px = size === 'sm' ? 40 : size === 'md' ? 46 : 52;
+  return L.divIcon({
+    className: 'marker-cluster-wrap',
+    html: `<div class="marker-cluster marker-cluster--${size}"><span>${count}</span></div>`,
+    iconSize: [px, px],
+  });
+}
 
 const AREA_STYLE = {
   color: FOREST,
@@ -145,7 +158,15 @@ export const MapView = forwardRef(function MapView(
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
 
-    markersLayerRef.current = L.layerGroup().addTo(map);
+    // Dense areas can return hundreds of places; clustering keeps the map fast and readable.
+    markersLayerRef.current = new MarkerClusterGroup({
+      iconCreateFunction: clusterIcon,
+      maxClusterRadius: 50,
+      disableClusteringAtZoom: 17,
+      showCoverageOnHover: false,
+      spiderfyOnMaxZoom: true,
+      chunkedLoading: true,
+    }).addTo(map);
     routeLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     // Development-only handle used by browser tests; stripped from production builds.
@@ -165,14 +186,16 @@ export const MapView = forwardRef(function MapView(
     const resizeObserver = new ResizeObserver(() => map.invalidateSize());
     resizeObserver.observe(containerRef.current);
 
+    const markerById = markerByIdRef.current;
     return () => {
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       markersLayerRef.current = null;
       routeLayerRef.current = null;
-      markerByIdRef.current.clear();
+      markerById.clear();
     };
+    // Map is created exactly once; later `center` changes are handled by other effects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -235,7 +258,6 @@ export const MapView = forwardRef(function MapView(
     if (!map || mode !== 'area' || !box) return;
     map.fitBounds([[box.south, box.west], [box.north, box.east]], { padding: [40, 40], animate: true });
     // Only when switching into area mode; drawing/adjusting must not move the map.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   /* ---- Rectangular search area with drag handles ---- */
@@ -393,6 +415,7 @@ export const MapView = forwardRef(function MapView(
     layer.clearLayers();
     markerByIdRef.current.clear();
 
+    const batch = [];
     places.forEach((place) => {
       if (!isValidCoord(place.lat, place.lng) || markerByIdRef.current.has(place.id)) return;
 
@@ -404,9 +427,10 @@ export const MapView = forwardRef(function MapView(
         .bindPopup(popupHtml(place, live.current.canRoute), { maxWidth: 280, minWidth: 200 })
         .on('click', () => live.current.onSelectPlace?.(place.id));
 
-      marker.addTo(layer);
+      batch.push(marker);
       markerByIdRef.current.set(place.id, marker);
     });
+    layer.addLayers(batch);
   }, [places]);
 
   /* ---- Selected marker styling (cherry red) ---- */
@@ -424,6 +448,13 @@ export const MapView = forwardRef(function MapView(
     if (!map || !selectedId) return;
     const marker = markerByIdRef.current.get(selectedId);
     if (!marker) return;
+    const cluster = markersLayerRef.current;
+
+    // A marker folded into a cluster must be revealed (zoom/spiderfy) before its popup can open.
+    if (cluster && cluster.getVisibleParent(marker) !== marker) {
+      cluster.zoomToShowLayer(marker, () => marker.openPopup());
+      return;
+    }
     const latLng = marker.getLatLng();
     if (map.getZoom() < 15) map.setView(latLng, 15, { animate: true });
     else map.panTo(latLng, { animate: true });

@@ -9,7 +9,8 @@ const OVERPASS_ENDPOINTS = [
 const NOMINATIM_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 24;
-const REQUEST_TIMEOUT_MS = 28000;
+// Per-mirror client timeout. Three mirrors in a row must not leave people waiting over a minute.
+const REQUEST_TIMEOUT_MS = 15000;
 // Margin added to radius fetches so small GPS/search offsets inside one cache cell never clip the edge.
 const RADIUS_MARGIN_M = 150;
 const DUPLICATE_DISTANCE_KM = 0.03;
@@ -29,8 +30,35 @@ let lastNominatimRequest = 0;
 const areaCache = new Map();
 const nominatimCache = new Map();
 
-function hasToken(value, pattern) {
-  return pattern.test(String(value || ''));
+/*
+ * OSM mappers rarely add a `cuisine` tag to chains and neighbourhood eateries, so category filters that rely on it
+ * alone return almost nothing in places like Davao. These patterns match the venue name or `brand` tag as well.
+ */
+const BRAND_PATTERNS = {
+  milk_tea:
+    /\b(milk\s*tea|boba|bubble\s*tea|gong\s*cha|chatime|coco\s*(fresh\s*tea|milk\s*tea)|tiger\s*sugar|serenitea|happy\s*lemon|macao\s*imperial|infinitea|dakasi|yi\s*fang)\b/i,
+  pizza: /\b(pizza|shakey'?s|greenwich|yellow\s*cab|domino'?s|papa\s*john'?s|sbarro)\b/i,
+  burgers: /\b(burger|mcdonald'?s|mcdo|burger\s*king|wendy'?s|carl'?s\s*jr|angel'?s\s*burger|army\s*navy)\b/i,
+  filipino:
+    /\b(jollibee|mang\s*inasal|chowking|max'?s|goldilocks|red\s*ribbon|andok'?s|lechon|inasal|carinderia|turo[-\s]?turo|bulalo|sisig|lutong\s*bahay|tapsilog|tapsi|silogan|pares|batchoy|kinilaw|halo[-\s]?halo|pinoy|filipino|kainan)\b/i,
+  korean: /\b(samgyup|samgyeop|korean|k-?bbq)\b/i,
+};
+
+/** Name plus brand tags: what a person would recognise the venue by. */
+function displayNames(tags = {}) {
+  return [tags.name, tags.brand, tags['brand:en'], tags.operator].filter(Boolean).join(' ');
+}
+
+function nameMatches(tags, key) {
+  return BRAND_PATTERNS[key].test(displayNames(tags));
+}
+
+function isMilkTea(tags = {}) {
+  return (
+    (tags.shop || '').toLowerCase() === 'tea' ||
+    getCuisineTokens(tags).includes('bubble_tea') ||
+    nameMatches(tags, 'milk_tea')
+  );
 }
 
 function getCuisineTokens(tags = {}) {
@@ -45,9 +73,8 @@ export function classifyEstablishment(tags = {}) {
   const amenity = (tags.amenity || '').toLowerCase();
   const shop = (tags.shop || '').toLowerCase();
   const cuisines = getCuisineTokens(tags);
-  const name = tags.name || '';
 
-  if (shop === 'tea' || cuisines.includes('bubble_tea') || hasToken(name, /\b(milk\s*tea|boba|bubble\s*tea)\b/i)) {
+  if (isMilkTea(tags)) {
     return 'Milk Tea';
   }
   if (shop === 'bakery' || amenity === 'bakery') {
@@ -83,7 +110,6 @@ export function matchesCategory(tags = {}, categoryId = 'all') {
   const amenity = (tags.amenity || '').toLowerCase();
   const shop = (tags.shop || '').toLowerCase();
   const cuisines = getCuisineTokens(tags);
-  const name = tags.name || '';
 
   switch (categoryId) {
     case 'restaurant':
@@ -95,11 +121,7 @@ export function matchesCategory(tags = {}, categoryId = 'all') {
     case 'bakery':
       return shop === 'bakery' || amenity === 'bakery';
     case 'milk_tea':
-      return (
-        shop === 'tea' ||
-        cuisines.includes('bubble_tea') ||
-        hasToken(name, /\b(milk\s*tea|boba|bubble\s*tea)\b/i)
-      );
+      return isMilkTea(tags);
     case 'dessert':
       return (
         amenity === 'ice_cream' ||
@@ -109,15 +131,15 @@ export function matchesCategory(tags = {}, categoryId = 'all') {
         cuisines.some((c) => ['ice_cream', 'dessert', 'pastry', 'cake', 'donut', 'gelato'].includes(c))
       );
     case 'pizza':
-      return cuisines.includes('pizza') || hasToken(name, /\bpizza\b/i);
+      return cuisines.includes('pizza') || nameMatches(tags, 'pizza');
     case 'burgers':
-      return cuisines.includes('burger') || hasToken(name, /\bburger\b/i);
+      return cuisines.includes('burger') || nameMatches(tags, 'burgers');
     case 'filipino':
-      return cuisines.includes('filipino');
+      return cuisines.includes('filipino') || nameMatches(tags, 'filipino');
     case 'japanese':
       return cuisines.some((c) => ['japanese', 'sushi', 'ramen', 'udon', 'takoyaki'].includes(c));
     case 'korean':
-      return cuisines.some((c) => ['korean', 'korean_bbq', 'samgyeopsal'].includes(c)) || hasToken(name, /\bsamgyup/i);
+      return cuisines.some((c) => ['korean', 'korean_bbq', 'samgyeopsal'].includes(c)) || nameMatches(tags, 'korean');
     case 'chinese':
       return cuisines.some((c) => ['chinese', 'dim_sum', 'dimsum', 'cantonese'].includes(c));
     case 'seafood':
@@ -174,7 +196,7 @@ function extractDescription(tags = {}) {
   return text ? String(text).trim() : null;
 }
 
-function normalizeElement(element) {
+export function normalizeElement(element) {
   const tags = element.tags || {};
   const lat = element.lat ?? element.center?.lat;
   const lng = element.lon ?? element.center?.lon;
@@ -205,7 +227,7 @@ function normalizeElement(element) {
 }
 
 /** Remove repeated OSM ids and the same venue mapped twice (e.g. a node inside its own building way). */
-function dedupePlaces(elements) {
+export function dedupePlaces(elements) {
   const byId = new Map();
   for (const place of elements) {
     if (place && !byId.has(place.id)) byId.set(place.id, place);
@@ -275,7 +297,7 @@ function buildOverpassQuery(area) {
     scope = `(${b.south.toFixed(5)},${b.west.toFixed(5)},${b.north.toFixed(5)},${b.east.toFixed(5)})`;
   }
 
-  return `[out:json][timeout:25];
+  return `[out:json][timeout:20];
 (
   node${scope}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
   way${scope}[amenity~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"][name];
@@ -325,7 +347,7 @@ async function queryEndpoint(endpoint, query, parentSignal, timeoutMs = REQUEST_
       throw new DOMException('Search cancelled', 'AbortError');
     }
     if (timedOut || error?.name === 'AbortError') {
-      throw new Error(`Request timed out at ${new URL(endpoint).host}`);
+      throw new Error(`Request timed out at ${new URL(endpoint).host}`, { cause: error });
     }
     throw error;
   } finally {
@@ -357,6 +379,55 @@ async function fetchOverpassSequential(query, signal) {
   );
 }
 
+/*
+ * Results are also kept in sessionStorage so a page refresh (or accidental reload on mobile) does not hit the public
+ * Overpass servers again within the cache window. Storage can be unavailable or full; every access is guarded.
+ */
+const STORAGE_PREFIX = 'lat:area:v1:';
+
+function readStored(key) {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_PREFIX + key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || !Array.isArray(entry.places) || Date.now() - entry.timestamp >= CACHE_TTL_MS) {
+      sessionStorage.removeItem(STORAGE_PREFIX + key);
+      return null;
+    }
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key, entry) {
+  try {
+    sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(entry));
+  } catch {
+    // Quota exceeded: drop our older entries and try once more, then give up silently.
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(k);
+      }
+      sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(entry));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+}
+
+function lookupCache(key) {
+  const memory = areaCache.get(key);
+  if (memory && Date.now() - memory.timestamp < CACHE_TTL_MS) return memory.places;
+  const stored = readStored(key);
+  if (stored) {
+    areaCache.set(key, stored);
+    return stored.places;
+  }
+  return null;
+}
+
 /** Cached raw establishments for an area, or null. Larger radius buckets at the same cell also qualify. */
 export function getCachedPlaces(area) {
   if (!area) return null;
@@ -366,27 +437,41 @@ export function getCachedPlaces(area) {
       : [getFetchKey(area)];
 
   for (const key of keys) {
-    const cached = areaCache.get(key);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.places;
+    const cached = lookupCache(key);
+    if (cached) return cached;
   }
   return null;
 }
 
+export function clearPlacesCache() {
+  areaCache.clear();
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(k);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 function storeInCache(key, places) {
-  areaCache.set(key, { places, timestamp: Date.now() });
+  const entry = { places, timestamp: Date.now() };
+  areaCache.set(key, entry);
+  writeStored(key, entry);
   while (areaCache.size > CACHE_MAX_ENTRIES) {
     areaCache.delete(areaCache.keys().next().value);
   }
 }
 
 /** Fetch raw (unfiltered, de-duplicated) establishments for an area from Overpass. */
-export async function fetchEstablishments(area, signal) {
+export async function fetchEstablishments(area, signal, force = false) {
   if (!area) throw new PlacesError('no-area', 'Choose a location or draw a search area first.');
   if (area.type === 'radius' && !isValidCoord(Number(area.center?.lat), Number(area.center?.lng))) {
     throw new PlacesError('no-location', 'Select a location or allow GPS access first.');
   }
 
-  const cached = getCachedPlaces(area);
+  const cached = force ? null : getCachedPlaces(area);
   if (cached) return cached;
 
   const payload = await fetchOverpassSequential(buildOverpassQuery(area), signal);

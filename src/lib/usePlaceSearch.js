@@ -49,7 +49,7 @@ export function usePlaceSearch(area, origin, category) {
 
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchEstablishments(currentArea, controller.signal)
+      fetchEstablishments(currentArea, controller.signal, forceRefresh)
         .then((results) => {
           if (!controller.signal.aborted) setRawPlaces(results);
         })

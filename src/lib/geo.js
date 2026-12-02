@@ -103,3 +103,23 @@ export function osmDirectionsUrl(place, origin = null, profile = 'driving') {
   const engine = profile === 'walking' ? 'fossgis_osrm_foot' : 'fossgis_osrm_car';
   return `https://www.openstreetmap.org/directions?engine=${engine}&route=${encodeURIComponent(`${start};${dest}`)}`;
 }
+
+/** Google Maps directions (opens the Google Maps app on phones). Origin is optional; Google uses the device location. */
+export function googleMapsUrl(place, origin = null, profile = 'driving') {
+  if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lng)) return '#';
+  const params = new URLSearchParams({
+    api: '1',
+    destination: `${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+    travelmode: profile === 'walking' ? 'walking' : 'driving',
+  });
+  if (Number.isFinite(origin?.lat) && Number.isFinite(origin?.lng)) {
+    params.set('origin', `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`);
+  }
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+/** Waze navigation to the place's coordinates. */
+export function wazeUrl(place) {
+  if (!Number.isFinite(place?.lat) || !Number.isFinite(place?.lng)) return '#';
+  return `https://waze.com/ul?ll=${place.lat.toFixed(6)},${place.lng.toFixed(6)}&navigate=yes`;
+}

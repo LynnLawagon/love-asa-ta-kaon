@@ -10,5 +10,11 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    // The opening_hours parser is large but loaded lazily, only when a place with hours is shown.
+    chunkSizeWarningLimit: 800,
+  },
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.js'],
   },
 });

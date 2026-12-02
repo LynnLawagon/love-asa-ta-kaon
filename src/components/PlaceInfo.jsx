@@ -1,4 +1,5 @@
 import { Icon } from './Icon';
+import { useOpenStatus } from '../lib/useOpenStatus';
 
 export function cuisineLabel(cuisine) {
   const text = String(cuisine).replace(/_/g, ' ');
@@ -25,6 +26,7 @@ function telHref(phone) {
 export function PlaceInfoRows({ place, full = false }) {
   const tel = place.phone ? telHref(place.phone) : null;
   const lines = place.openingHours ? hoursLines(place.openingHours) : [];
+  const openStatus = useOpenStatus(place);
 
   return (
     <dl className="info-rows">
@@ -43,6 +45,9 @@ export function PlaceInfoRows({ place, full = false }) {
             <span className="sr-only">Opening hours</span>
           </dt>
           <dd>
+            {openStatus ? (
+              <span className={`open-status ${openStatus.open ? 'is-open' : 'is-closed'}`}>{openStatus.label}</span>
+            ) : null}
             {full || lines.length === 1 ? (
               <ul className="hours-list">
                 {lines.map((line) => (

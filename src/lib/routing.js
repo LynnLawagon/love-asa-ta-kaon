@@ -83,7 +83,7 @@ async function requestRoute(endpoint, from, to, parentSignal) {
     if (parentSignal?.aborted) throw abortError();
     if (error instanceof RoutingError) throw error;
     if (timedOut || error?.name === 'AbortError') {
-      throw new Error(`Request timed out at ${new URL(endpoint).host}`);
+      throw new Error(`Request timed out at ${new URL(endpoint).host}`, { cause: error });
     }
     throw error;
   } finally {
